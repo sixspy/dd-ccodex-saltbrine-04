@@ -157,3 +157,59 @@ class EvaporateReadingFlow(StoreBindingMixin):
             LIMIT 40
             """
         )
+
+    def edit_brix(
+        self,
+        actor: OperatorProfile,
+        reading_id: int,
+        brix_value: float,
+        reason: str = "",
+    ) -> Dict[str, Any]:
+        """直改蒸发卤度点。
+
+        封存后禁改正式点：一旦该采集已有 status='sealed' 快照，整段拒绝，
+        正式卤度点与封存快照零改动；勘误须走影子草案
+        （backend.evap_correction_flow.EvapCorrectionFlow）。
+        """
+        reading = self.store.fetch_one("SELECT * FROM sb_evap_reading WHERE id=?", (reading_id,))
+        if not reading:
+            raise PolicyViolation("EVAP_MISSING", "蒸发池卤度采集记录不存在")
+        seal = self.store.fetch_one(
+            """
+            SELECT * FROM sb_brine_seal
+            WHERE evap_reading_id=? AND status='sealed'
+            ORDER BY id DESC LIMIT 1
+            """,
+            (reading_id,),
+        )
+        if seal:
+            self.store.audit(
+                "evap_edit_rejected",
+                "evap_reading",
+                reading_id,
+                actor.username,
+                {
+                    "seal_id": seal["id"],
+                    "seal_version": seal["version"],
+                    "stamp_no": seal["stamp_no"],
+                    "stamp_state": seal["stamp_state"],
+                    "attempted_brix": brix_value,
+                    "reason": reason,
+                },
+            )
+            raise PolicyViolation(
+                "SEALED_LOCKED",
+                "已封存卤度点禁止直改；请开影子勘误草案经双人见证后升正",
+            )
+        self.store.execute(
+            "UPDATE sb_evap_reading SET brix_value=? WHERE id=?",
+            (brix_value, reading_id),
+        )
+        self.store.audit(
+            "evap_manual_edit",
+            "evap_reading",
+            reading_id,
+            actor.username,
+            {"brix": brix_value, "reason": reason},
+        )
+        return self.get_reading(reading_id) or {}

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from backend.brine_seal_flow import BrineSealFlow
 from backend.crystal_flow import CrystalGradeFlow
 from backend.evaporate_flow import EvaporateReadingFlow
+from backend.evap_correction_flow import EvapCorrectionFlow
 from backend.humidity_stub import get_humidity_stub
 from backend.identity import IdentityService, SessionTicket
 from backend.mound_flow import SaltMoundFlow
@@ -33,6 +34,7 @@ app = FastAPI(title="盐田晒卤结晶台", version="1.0.0")
 identity = IdentityService()
 tide_flow = TideLedgerFlow()
 evap_flow = EvaporateReadingFlow()
+correction_flow = EvapCorrectionFlow()
 seal_flow = BrineSealFlow()
 crystal_flow = CrystalGradeFlow()
 mound_flow = SaltMoundFlow()
@@ -124,6 +126,24 @@ class ShipBody(BaseModel):
 
 class RefractConnectBody(BaseModel):
     cable_id: str
+
+
+class InkChangeBody(BaseModel):
+    witness_a: str
+    witness_b: str
+    note: str = ""
+
+
+class EvapEditBody(BaseModel):
+    brix_value: float
+    reason: str = ""
+
+
+class CorrectionBody(BaseModel):
+    proposed_brix: float
+    reason: str = ""
+    witness_a: str
+    witness_b: str
 
 
 class HumidityPairBody(BaseModel):
@@ -274,6 +294,78 @@ def evap_live(body: EvapLiveBody, ticket: SessionTicket = Depends(require_writer
 @app.get("/api/seal/list")
 def seal_list(_: SessionTicket = Depends(require_reader)):
     return {"items": seal_flow.list_seals()}
+
+
+@app.get("/api/seal/ink-changes")
+def seal_ink_changes(_: SessionTicket = Depends(require_reader)):
+    return {"items": seal_flow.list_ink_changes()}
+
+
+@app.post("/api/seal/{seal_id}/ink-change")
+def seal_ink_change(
+    seal_id: int,
+    body: InkChangeBody,
+    ticket: SessionTicket = Depends(require_writer),
+):
+    try:
+        row = seal_flow.replace_ink(
+            ticket.operator, seal_id, body.witness_a, body.witness_b, body.note
+        )
+    except PolicyViolation as e:
+        raise policy_to_http(e) from e
+    return {"item": row}
+
+
+@app.post("/api/evap/readings/{reading_id}/edit")
+def evap_direct_edit(
+    reading_id: int,
+    body: EvapEditBody,
+    ticket: SessionTicket = Depends(require_writer),
+):
+    try:
+        row = correction_flow.direct_edit(
+            ticket.operator, reading_id, body.brix_value, body.reason
+        )
+    except PolicyViolation as e:
+        raise policy_to_http(e) from e
+    return {"item": row}
+
+
+@app.get("/api/evap/corrections")
+def evap_correction_list(_: SessionTicket = Depends(require_reader)):
+    return {"items": correction_flow.list_corrections()}
+
+
+@app.post("/api/evap/readings/{reading_id}/corrections")
+def evap_correction_open(
+    reading_id: int,
+    body: CorrectionBody,
+    ticket: SessionTicket = Depends(require_writer),
+):
+    try:
+        row = correction_flow.open_shadow_draft(
+            ticket.operator,
+            reading_id,
+            body.proposed_brix,
+            body.reason,
+            body.witness_a,
+            body.witness_b,
+        )
+    except PolicyViolation as e:
+        raise policy_to_http(e) from e
+    return {"item": row}
+
+
+@app.post("/api/evap/corrections/{correction_id}/promote")
+def evap_correction_promote(
+    correction_id: int,
+    ticket: SessionTicket = Depends(require_writer),
+):
+    try:
+        row = correction_flow.promote(ticket.operator, correction_id)
+    except PolicyViolation as e:
+        raise policy_to_http(e) from e
+    return {"item": row}
 
 
 @app.post("/api/seal/create")

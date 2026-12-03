@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 _THREAD_LOCAL = threading.local()
 
 DEFAULT_DB_ENV = "SALTBRINE_DB"
@@ -126,7 +126,30 @@ class SaltbrineStore:
                     witness TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'sealed'
                         CHECK(status IN ('sealed','void')),
+                    stamp_no TEXT NOT NULL DEFAULT '',
+                    stamp_state TEXT NOT NULL DEFAULT 'intact',
+                    version INTEGER NOT NULL DEFAULT 1,
                     FOREIGN KEY(evap_reading_id) REFERENCES sb_evap_reading(id)
+                );
+                CREATE TABLE sb_evap_correction (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    shadow_no TEXT NOT NULL UNIQUE,
+                    evap_reading_id INTEGER NOT NULL,
+                    brine_seal_id INTEGER NOT NULL,
+                    base_brix REAL NOT NULL,
+                    base_seal_version INTEGER NOT NULL,
+                    proposed_brix REAL NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    witness_a TEXT NOT NULL,
+                    witness_b TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'draft'
+                        CHECK(status IN ('draft','promoted','void')),
+                    created_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    promoted_at TEXT,
+                    promoted_by TEXT,
+                    FOREIGN KEY(evap_reading_id) REFERENCES sb_evap_reading(id),
+                    FOREIGN KEY(brine_seal_id) REFERENCES sb_brine_seal(id)
                 );
                 CREATE TABLE sb_crystal_grade (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -176,6 +199,19 @@ class SaltbrineStore:
                 CREATE INDEX idx_grade_seal ON sb_crystal_grade(brine_seal_id);
                 CREATE INDEX idx_mound_cert ON sb_salt_mound(grade_cert_id);
                 CREATE INDEX idx_ship_mound ON sb_shipment(mound_id);
+                CREATE INDEX idx_correction_evap ON sb_evap_correction(evap_reading_id, status);
+                CREATE TABLE sb_ink_change (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    seal_id INTEGER NOT NULL,
+                    record_no TEXT NOT NULL UNIQUE,
+                    old_stamp_no TEXT NOT NULL,
+                    new_stamp_no TEXT NOT NULL,
+                    changed_by TEXT NOT NULL,
+                    witness_a TEXT NOT NULL,
+                    witness_b TEXT NOT NULL,
+                    changed_at TEXT NOT NULL,
+                    FOREIGN KEY(seal_id) REFERENCES sb_brine_seal(id)
+                );
                 """
             )
         if from_ver < 3:
@@ -196,6 +232,65 @@ class SaltbrineStore:
                     detail_json TEXT NOT NULL,
                     logged_at TEXT NOT NULL
                 );
+                """
+            )
+        if from_ver < 4:
+            seal_cols = [r[1] for r in conn.execute("PRAGMA table_info(sb_brine_seal)").fetchall()]
+            if "stamp_no" not in seal_cols:
+                conn.execute(
+                    "ALTER TABLE sb_brine_seal ADD COLUMN stamp_no TEXT NOT NULL DEFAULT ''"
+                )
+            if "stamp_state" not in seal_cols:
+                conn.execute(
+                    "ALTER TABLE sb_brine_seal ADD COLUMN stamp_state TEXT NOT NULL DEFAULT 'intact'"
+                )
+            if "version" not in seal_cols:
+                conn.execute(
+                    "ALTER TABLE sb_brine_seal ADD COLUMN version INTEGER NOT NULL DEFAULT 1"
+                )
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS sb_evap_correction (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    shadow_no TEXT NOT NULL UNIQUE,
+                    evap_reading_id INTEGER NOT NULL,
+                    brine_seal_id INTEGER NOT NULL,
+                    base_brix REAL NOT NULL,
+                    base_seal_version INTEGER NOT NULL,
+                    proposed_brix REAL NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    witness_a TEXT NOT NULL,
+                    witness_b TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'draft'
+                        CHECK(status IN ('draft','promoted','void')),
+                    created_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    promoted_at TEXT,
+                    promoted_by TEXT,
+                    FOREIGN KEY(evap_reading_id) REFERENCES sb_evap_reading(id),
+                    FOREIGN KEY(brine_seal_id) REFERENCES sb_brine_seal(id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_correction_evap
+                    ON sb_evap_correction(evap_reading_id, status);
+                CREATE TABLE IF NOT EXISTS sb_ink_change (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    seal_id INTEGER NOT NULL,
+                    record_no TEXT NOT NULL UNIQUE,
+                    old_stamp_no TEXT NOT NULL,
+                    new_stamp_no TEXT NOT NULL,
+                    changed_by TEXT NOT NULL,
+                    witness_a TEXT NOT NULL,
+                    witness_b TEXT NOT NULL,
+                    changed_at TEXT NOT NULL,
+                    FOREIGN KEY(seal_id) REFERENCES sb_brine_seal(id)
+                );
+                """
+            )
+            conn.execute(
+                """
+                UPDATE sb_brine_seal
+                SET stamp_no = 'STAMP-' || seal_code
+                WHERE stamp_no IS NULL OR stamp_no = ''
                 """
             )
         conn.execute(
@@ -330,8 +425,9 @@ class SaltbrineStore:
             conn.execute(
                 """
                 INSERT INTO sb_brine_seal(
-                    seal_code, evap_reading_id, sealed_at, sealed_brix, witness, status
-                ) VALUES (?,?,?,?,?,?)
+                    seal_code, evap_reading_id, sealed_at, sealed_brix, witness, status,
+                    stamp_no, stamp_state, version
+                ) VALUES (?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     row["seal_code"],
@@ -340,6 +436,9 @@ class SaltbrineStore:
                     row["sealed_brix"],
                     row["witness"],
                     row.get("status", "sealed"),
+                    row.get("stamp_no", "STAMP-" + row["seal_code"]),
+                    row.get("stamp_state", "intact"),
+                   int(row.get("version", 1)),
                 ),
             )
             n += 1

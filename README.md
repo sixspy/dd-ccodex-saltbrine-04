@@ -46,4 +46,21 @@ pytest
 
 ## 后端模块
 
-`store` `identity` `mutex` `policy` `tide_flow` `evaporate_flow` `brine_seal_flow` `crystal_flow` `mound_flow` `ship_flow` `refract_stub` `humidity_stub` `chronicle`
+`store` `identity` `mutex` `policy` `tide_flow` `evaporate_flow` `evap_correction_flow` `brine_seal_flow` `crystal_flow` `mound_flow` `ship_flow` `refract_stub` `humidity_stub` `chronicle`
+
+## 封存后禁改蒸发卤度点（saltbrine-04）
+
+口径：**乙 —— 勘误只进影子草案，升正前正式点零改动**。
+
+- 已封存卤度点直改一律 `409 SEALED_LOCKED`，正式点与封存快照零改动（`evaporate_flow.edit_brix`）。
+- 勘误开影子草案 `sb_evap_correction`：记录封存版次与基准卤度，**双人交叉见证**（`witness_a != witness_b`）。
+- 升正为原子操作：资源锁互斥 + 版次比对，升正后正式卤度点改写、封存版次 +1、`sealed_brix` 同步。
+- 封存点栏显示泥印（泥印号 + 完好/脱落）与版次；封泥印脱落时勘误返回 `409 INK_MISMATCH`。
+- 换印泥：`POST /api/seal/{id}/ink-change`，双人交叉见证，写 `sb_ink_change` 换印泥纪录，不改封存版次与卤度。
+
+回归：
+
+```bash
+pytest tests/sb_f04_sealed_edit_jia.py tests/sb_f04_seal_ui_yi.py tests/sb_f04_edit_race.py
+python scripts/race_sb_f04_post_seal.py
+```

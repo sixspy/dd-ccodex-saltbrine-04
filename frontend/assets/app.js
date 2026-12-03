@@ -276,17 +276,80 @@
   async function pageSeal() {
     requireAuth();
     mountTopbar("seal");
-    const sealed = await api("/api/seal/list");
-    renderTable("sb-seal-tbody", sealed.items, [
-      { key: "seal_code" },
-      { key: "pool_code" },
-      { key: "sealed_brix" },
-      { key: "witness" },
-      { key: "status" },
-    ]);
+    const sealedResp = await api("/api/seal/list");
+    const user = getUser();
+    const sealRows = (sealedResp.items || []).map(function (row) {
+      const act =
+        user.role === "writer"
+          ? '<button type="button" class="sb-btn sb-btn-secondary" data-draft-reading="' +
+            row.evap_reading_id +
+            '" data-draft-seal="' +
+            row.id +
+            '">开影子勘误</button>'
+          : "—";
+      return Object.assign({}, row, { _act: act, _stamp: row.stamp_no || "—", _ver: row.seal_version || row.version || 1 });
+    });
+    const stb = document.getElementById("sb-seal-tbody");
+    if (stb) {
+      if (!sealRows.length) {
+        stb.innerHTML = '<tr><td colspan="8">暂无封存快照</td></tr>';
+      } else {
+        stb.innerHTML = sealRows
+          .map(function (row) {
+            return (
+              "<tr><td>" +
+              row.seal_code +
+              "</td><td>" +
+              row.pool_code +
+              "</td><td>" +
+              row.sealed_brix +
+              "</td><td>" +
+              row.witness +
+              "</td><td>" +
+              row._stamp +
+              "（" +
+              (row.stamp_state === "intact" ? "完好" : "脱落") +
+              "）</td><td>第 " +
+              row._ver +
+              " 版</td><td>" +
+              row.status +
+              "</td><td>" +
+              row._act +
+              "</td></tr>"
+            );
+          })
+          .join("");
+      }
+      stb.querySelectorAll("[data-draft-reading]").forEach(function (btn) {
+        btn.addEventListener("click", async function () {
+          const id = parseInt(btn.getAttribute("data-draft-reading"), 10);
+          const proposed = window.prompt("输入勘误后卤度°Brix（正式点升正前不变）", "");
+          if (proposed == null) return;
+          const reason = window.prompt("勘误原因", "") || "";
+          const wa = window.prompt("见证人甲", "");
+          if (wa == null) return;
+          const wb = window.prompt("见证人乙（须与甲不同）", "");
+          if (wb == null) return;
+          try {
+            await api("/api/evap/readings/" + id + "/corrections", {
+              method: "POST",
+              body: {
+                proposed_brix: parseFloat(proposed),
+                reason: reason,
+                witness_a: wa,
+                witness_b: wb,
+              },
+            });
+            showAlert("sb-seal-alert", "影子勘误草案已开，正式点未改", false);
+            pageSeal();
+          } catch (err) {
+            showAlert("sb-seal-alert", err.message, true);
+          }
+        });
+      });
+    }
     const unsealed = await api("/api/evap/unsealed");
     const tb = document.getElementById("sb-unsealed-tbody");
-    const user = getUser();
     if (tb) {
       if (!unsealed.items || !unsealed.items.length) {
         tb.innerHTML = '<tr><td colspan="5">全部采集已封存</td></tr>';
@@ -324,6 +387,56 @@
               body: { evap_reading_id: id, witness: "" },
             });
             showAlert("sb-seal-alert", "快照已封存", false);
+            pageSeal();
+          } catch (err) {
+            showAlert("sb-seal-alert", err.message, true);
+          }
+        });
+      });
+    }
+    const corrections = await api("/api/evap/corrections");
+    const cTb = document.getElementById("sb-correction-tbody");
+    if (cTb) {
+      const pending = (corrections.items || []).filter(function (row) {
+        return row.status === "draft";
+      });
+      if (!pending.length) {
+        cTb.innerHTML = '<tr><td colspan="6">暂无影子勘误草案</td></tr>';
+      } else {
+        cTb.innerHTML = pending
+          .map(function (row) {
+            const btn =
+              user.role === "writer"
+                ? '<button type="button" class="sb-btn" data-promote-id="' +
+                  row.id +
+                  '">升正</button>'
+                : "—";
+            return (
+              "<tr><td>" +
+              row.shadow_no +
+              "</td><td>" +
+              row.evap_reading_id +
+              "</td><td>" +
+              row.base_brix +
+              "</td><td>" +
+              row.proposed_brix +
+              "</td><td>" +
+              row.witness_a +
+              " / " +
+              row.witness_b +
+              "</td><td>" +
+              btn +
+              "</td></tr>"
+            );
+          })
+          .join("");
+      }
+      cTb.querySelectorAll("[data-promote-id]").forEach(function (btn) {
+        btn.addEventListener("click", async function () {
+          const id = parseInt(btn.getAttribute("data-promote-id"), 10);
+          try {
+            await api("/api/evap/corrections/" + id + "/promote", { method: "POST" });
+            showAlert("sb-seal-alert", "影子草案已升正，封存版次递增", false);
             pageSeal();
           } catch (err) {
             showAlert("sb-seal-alert", err.message, true);

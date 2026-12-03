@@ -13,6 +13,7 @@
       <p class="sb-subtitle"><span class="sb-badge sb-badge-warn">不变量</span> 未封存卤度快照禁止出正式分级证。</p>
       <div id="sb-seal-alert" class="sb-alert sb-hidden"></div>
       <h2 style="font-size:1.05rem;color:var(--sb-ocean)">已封存</h2>
+      <p class="sb-footnote">封存点栏：泥印完好方可勘误；封泥印脱落须先换印泥再核对封存版次。已封存卤度点只读展示，禁止页内直接改正式点。</p>
       <div class="sb-table-wrap">
         <table class="sb-table">
           <thead>
@@ -21,10 +22,29 @@
               <th>池</th>
               <th>封存卤度</th>
               <th>见证人</th>
+              <th>泥印</th>
+              <th>版次</th>
               <th>状态</th>
+              <th>操作</th>
             </tr>
           </thead>
           <tbody id="sb-seal-tbody"></tbody>
+        </table>
+      </div>
+      <h2 style="font-size:1.05rem;color:var(--sb-ocean);margin-top:1.5rem">影子勘误草案</h2>
+      <div class="sb-table-wrap">
+        <table class="sb-table">
+          <thead>
+            <tr>
+              <th>影子号</th>
+              <th>采集ID</th>
+              <th>基准卤度</th>
+              <th>拟改卤度</th>
+              <th>见证人</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="sb-correction-tbody"></tbody>
         </table>
       </div>
       <h2 style="font-size:1.05rem;color:var(--sb-ocean);margin-top:1.5rem">待封存采集</h2>
